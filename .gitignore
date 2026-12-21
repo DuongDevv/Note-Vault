@@ -17,6 +17,9 @@
 logs/
 *.log
 
+# Reports & Docs
+*.docx
+
 # OS & Editor Files
 .DS_Store
 .vscode/
