@@ -362,3 +362,10 @@
 .dark .hljs-link {
   color: #fbbf24;
 }
+
+/* Mobile Touch & PWA Edge-to-Edge Tuning */
+html,
+body {
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
