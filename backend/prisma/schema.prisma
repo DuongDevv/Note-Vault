@@ -7,52 +7,121 @@ generator client {
 }
 
 model User {
-  id             String   @id @default(uuid()) @db.Uuid
-  username       String   @unique @db.VarChar(50)
-  email          String   @unique @db.VarChar(100)
-  passwordHash   String   @map("password_hash") @db.VarChar(255)
-  displayName    String   @default("Người dùng") @map("display_name") @db.VarChar(100)
-  privatePinHash String?  @map("private_pin_hash") @db.VarChar(255)
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  id                        String            @id @default(uuid()) @db.Uuid
+  username                  String            @unique @db.VarChar(50)
+  email                     String            @unique @db.VarChar(100)
+  passwordHash              String            @map("password_hash") @db.VarChar(255)
+  displayName               String            @default("Người dùng") @map("display_name") @db.VarChar(100)
 
-  topics Topic[]
-  notes  Note[]
+  // ZERO-KNOWLEDGE & DUAL-WRAP VMK CONFIG
+  kdfSalt                   String?           @map("kdf_salt") @db.VarChar(64)
+  kdfParams                 Json?             @map("kdf_params")
+  encryptedVaultKey         String?           @map("encrypted_vault_key") @db.Text
+  vaultKeyIv                String?           @map("vault_key_iv") @db.VarChar(32)
+  recoverySalt              String?           @map("recovery_salt") @db.VarChar(64)
+  recoveryEncryptedVaultKey  String?           @map("recovery_encrypted_vault_key") @db.Text
+  recoveryVaultIv           String?           @map("recovery_vault_iv") @db.VarChar(32)
+  vaultVersion              Int               @default(0) @map("vault_version")
+
+  createdAt                 DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt                 DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  topics                    Topic[]
+  notes                     Note[]
+  vaultKeyHistories         VaultKeyHistory[]
+  deviceSessions            DeviceSession[]
 
   @@map("users")
+}
+
+model VaultKeyHistory {
+  id                String   @id @default(uuid()) @db.Uuid
+  userId            String   @map("user_id") @db.Uuid
+  vaultVersion      Int      @map("vault_version")
+  encryptedVaultKey String   @map("encrypted_vault_key") @db.Text
+  vaultKeyIv        String   @map("vault_key_iv") @db.VarChar(32)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("vault_key_history")
 }
 
 model Topic {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @map("user_id") @db.Uuid
   name      String   @db.VarChar(100)
+  color     String   @default("#6B7280") @db.VarChar(20)
+  sortOrder Int      @default(0) @map("sort_order")
+  isDeleted Boolean  @default(false) @map("is_deleted")
+  syncSeq   BigInt   @default(dbgenerated("nextval('global_sync_seq')")) @map("sync_seq")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
-  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  notes Note[]
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  notes     Note[]
 
-  @@unique([userId, name], name: "uq_user_topic_name")
   @@map("topics")
 }
 
 model Note {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  topicId   String?  @map("topic_id") @db.Uuid
-  title     String   @db.VarChar(255)
-  content   String?  @db.Text
-  tags      String[] @default([])
-  isLocked  Boolean  @default(false) @map("is_locked")
-  isPinned  Boolean  @default(false) @map("is_pinned")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  id               String         @id @default(uuid()) @db.Uuid
+  userId           String         @map("user_id") @db.Uuid
+  topicId          String?        @map("topic_id") @db.Uuid
+  title            String         @db.Text
+  contentRaw       String?        @map("content_raw") @db.Text
+  contentEncrypted String?        @map("content_encrypted") @db.Text
+  contentIv        String?        @map("content_iv") @db.VarChar(32)
+  encryptedKey     String?        @map("encrypted_key") @db.Text
+  keyIv            String?        @map("key_iv") @db.VarChar(32)
+  tags             String[]       @default([])
+  isLocked         Boolean        @default(false) @map("is_locked")
+  isPinned         Boolean        @default(false) @map("is_pinned")
+  isArchived       Boolean        @default(false) @map("is_archived")
+  isDeleted        Boolean        @default(false) @map("is_deleted")
+  version          Int            @default(1)
+  syncSeq          BigInt         @default(dbgenerated("nextval('global_sync_seq')")) @map("sync_seq")
+  lastRevisionAt   DateTime?      @map("last_revision_at") @db.Timestamptz
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  deletedAt        DateTime?      @map("deleted_at") @db.Timestamptz
 
-  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  topic Topic? @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic            Topic?         @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  revisions        NoteRevision[]
 
-  @@index([userId, topicId], map: "idx_notes_user_topic")
-  @@index([userId, createdAt], map: "idx_notes_user_created")
-  @@index([userId, isPinned], map: "idx_notes_user_pinned")
   @@map("notes")
+}
+
+model NoteRevision {
+  id               String   @id @default(uuid()) @db.Uuid
+  noteId           String   @map("note_id") @db.Uuid
+  version          Int
+  title            String   @db.Text
+  contentRaw       String?  @map("content_raw") @db.Text
+  contentEncrypted String?  @map("content_encrypted") @db.Text
+  contentIv        String?  @map("content_iv") @db.VarChar(32)
+  encryptedKey     String?  @map("encrypted_key") @db.Text
+  keyIv            String?  @map("key_iv") @db.VarChar(32)
+  isLocked         Boolean  @default(false) @map("is_locked")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  note             Note     @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@map("note_revisions")
+}
+
+model DeviceSession {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @map("user_id") @db.Uuid
+  deviceId         String   @map("device_id") @db.VarChar(128)
+  deviceName       String?  @map("device_name") @db.VarChar(100)
+  refreshTokenHash String   @map("refresh_token_hash") @db.VarChar(255)
+  lastActiveAt     DateTime @default(now()) @map("last_active_at") @db.Timestamptz
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId], name: "uq_user_device")
+  @@map("device_sessions")
 }
